@@ -76,6 +76,7 @@ jobs:
           set -euo pipefail
           PYTHONPATH="$PWD" python -m pytest \
             tests/test_context_excerpt.py \
+            tests/test_analytics_metrics.py \
             tests/test_retrieval_context.py \
             tests/test_chat_formatter.py \
             tests/test_response_cleaning.py \

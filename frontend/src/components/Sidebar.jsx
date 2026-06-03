@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Plus, MessageSquare, Sun, Moon, LogOut, User, MoreVertical, Edit, Trash2, X, Check, Download, Menu } from 'lucide-react';
+import { Plus, MessageSquare, Sun, Moon, LogOut, User, MoreVertical, Edit, Trash2, X, Check, Download, Menu, BarChart3 } from 'lucide-react';
 import {
   createConversation,
   deleteConversation,
@@ -10,7 +10,7 @@ import {
 import { fetchWithAuth, getApiErrorMessage } from '../lib/api';
 import './Sidebar.css';
 
-function Sidebar({ isOpen, onToggle, onNewChat, user, onSignOut, currentConversationId, onConversationSelect, onConversationDeleted }) {
+function Sidebar({ isOpen, onToggle, onNewChat, user, onSignOut, currentConversationId, onConversationSelect, onConversationDeleted, onAnalyticsToggle, isAnalyticsActive }) {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [isDarkMode, setIsDarkMode] = useState(true);
@@ -426,6 +426,16 @@ function Sidebar({ isOpen, onToggle, onNewChat, user, onSignOut, currentConversa
               </div>
             )}
             <div className="footer-buttons">
+              {onAnalyticsToggle && (
+                <button
+                  className={`analytics-toggle-button ${isAnalyticsActive ? 'active' : ''}`}
+                  onClick={onAnalyticsToggle}
+                  aria-label={isAnalyticsActive ? 'Voltar ao chat' : 'Abrir analytics'}
+                  title={isAnalyticsActive ? 'Chat' : 'Analytics'}
+                >
+                  <BarChart3 size={20} />
+                </button>
+              )}
               <button
                 className="theme-toggle-button"
                 onClick={toggleTheme}
