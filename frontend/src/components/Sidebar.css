@@ -488,6 +488,7 @@
   box-shadow: 0 4px 12px rgba(239, 68, 68, 0.5);
 }
 
+.analytics-toggle-button,
 .theme-toggle-button {
   background: linear-gradient(135deg, var(--accent-primary), var(--accent-secondary));
   border: none;
@@ -504,14 +505,33 @@
   box-shadow: 0 2px 8px var(--accent-shadow);
 }
 
+.analytics-toggle-button:hover,
 .theme-toggle-button:hover {
   background: linear-gradient(135deg, var(--accent-secondary), var(--accent-tertiary));
   transform: translateY(-2px) rotate(15deg);
   box-shadow: 0 4px 12px var(--accent-shadow-strong);
 }
 
+.analytics-toggle-button.active {
+  background: linear-gradient(135deg, var(--accent-warm), #b45309);
+  box-shadow: 0 2px 8px rgba(217, 119, 6, 0.34);
+}
+
+.analytics-toggle-button.active:hover {
+  background: linear-gradient(135deg, #b45309, #92400e);
+  box-shadow: 0 4px 12px rgba(217, 119, 6, 0.46);
+}
+
+.analytics-toggle-button:hover {
+  transform: translateY(-2px);
+}
+
 .theme-toggle-button:active {
   transform: translateY(0) rotate(0deg);
+}
+
+.analytics-toggle-button:active {
+  transform: translateY(0);
 }
 
 /* Overlay para mobile - só aparece no mobile */

@@ -1165,6 +1165,8 @@ Score: {result['score']:.3f}
             retrieval_mode = 'pergunta_ampla'
             specific_note_retrieval_diagnostics: Dict[str, Any] = {}
             active_note_target: Optional[Dict[str, Any]] = None
+            pinecone_time_total = 0.0
+            llm_generation_time = 0.0
 
             if specific_note_reference:
                 self.logger.info(
@@ -1220,11 +1222,15 @@ Score: {result['score']:.3f}
             if specific_note_reference:
                 retrieval_mode = 'nota_especifica'
                 lookup_query = self._build_specific_note_lookup_query(query, specific_note_reference)
-                lookup_results = self._search_pinecone(
-                    lookup_query,
-                    top_k=self.pinecone_config['specific_note_lookup_top_k'],
-                    final_result_count=self.pinecone_config['specific_note_lookup_top_k'],
-                )
+                lookup_started_at = time.time()
+                try:
+                    lookup_results = self._search_pinecone(
+                        lookup_query,
+                        top_k=self.pinecone_config['specific_note_lookup_top_k'],
+                        final_result_count=self.pinecone_config['specific_note_lookup_top_k'],
+                    )
+                finally:
+                    pinecone_time_total += time.time() - lookup_started_at
                 specific_note_candidates = self._filter_results_by_note_reference(
                     lookup_results,
                     specific_note_reference,
@@ -1280,17 +1286,21 @@ Score: {result['score']:.3f}
                     )
 
                 self.logger.info(f"🔎 Busca Pinecone ({query_kind}): {effective_retrieval_query[:220]}...")
-                if specific_note_target:
-                    results, specific_note_retrieval_diagnostics = self._search_specific_note_context(
-                        effective_retrieval_query,
-                        specific_note_target,
-                        specific_note_filter,
-                    )
-                else:
-                    results = self._search_pinecone(
-                        effective_retrieval_query,
-                        metadata_filter=specific_note_filter,
-                    )
+                search_started_at = time.time()
+                try:
+                    if specific_note_target:
+                        results, specific_note_retrieval_diagnostics = self._search_specific_note_context(
+                            effective_retrieval_query,
+                            specific_note_target,
+                            specific_note_filter,
+                        )
+                    else:
+                        results = self._search_pinecone(
+                            effective_retrieval_query,
+                            metadata_filter=specific_note_filter,
+                        )
+                finally:
+                    pinecone_time_total += time.time() - search_started_at
                 query_results.append((query_kind, effective_retrieval_query, results))
 
             result_limit = (
@@ -1311,7 +1321,11 @@ Score: {result['score']:.3f}
             ):
                 legacy_query = self._build_retrieval_query(query, selected_memory_context)
                 self.logger.info(f"🔁 Fallback legado de recuperação contextual: {legacy_query[:220]}...")
-                legacy_results = self._search_pinecone(legacy_query)
+                legacy_started_at = time.time()
+                try:
+                    legacy_results = self._search_pinecone(legacy_query)
+                finally:
+                    pinecone_time_total += time.time() - legacy_started_at
                 search_results = self._merge_search_results(
                     query_results + [('legacy_context', legacy_query, legacy_results)]
                 )
@@ -1370,7 +1384,9 @@ Score: {result['score']:.3f}
                 )
 
             # 6. Gera resposta com LLM
+            llm_started_at = time.time()
             response = self.llm_model.generate_content(prompt)
+            llm_generation_time = time.time() - llm_started_at
             raw_response = response.text.strip()
 
             # 7. Limpa resposta
@@ -1451,6 +1467,13 @@ Score: {result['score']:.3f}
                     {'kind': query_kind, 'query': retrieval_query}
                     for query_kind, retrieval_query in retrieval_queries
                 ],
+                'analytics': {
+                    'total_seconds': processing_time,
+                    'pinecone_seconds': pinecone_time_total,
+                    'llm_seconds': llm_generation_time,
+                    'retrieval_mode': retrieval_mode,
+                    'sources_found': len(search_results),
+                },
             }
 
         except Exception as e:

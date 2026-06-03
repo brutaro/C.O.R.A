@@ -10,6 +10,7 @@
   display: flex;
   flex-direction: column;
   transition: margin-left 0.3s ease;
+  min-width: 0;
 }
 
 .main-content.sidebar-open {
@@ -18,6 +19,12 @@
 
 .main-content.sidebar-closed {
   margin-left: 0;
+}
+
+.main-content.analytics-active {
+  display: block;
+  height: 100vh;
+  overflow: hidden;
 }
 
 .chat-container {

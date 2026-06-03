@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +31,7 @@ load_dotenv(BACKEND_DIR / ".env")
 
 sys.path.append(str(BACKEND_DIR.parent))
 from src.agents.simple_research_agent import SimpleResearchAgent
+from src.analytics.metrics import compute_cora_analytics
 
 # Importa autenticação JWT (do mesmo diretório)
 sys.path.insert(0, str(BACKEND_DIR))
@@ -159,6 +160,8 @@ class ConsultaResponse(BaseModel):
     duracao: float
     timestamp: str
     status: str = "success"
+    analytics: Dict[str, Any] = Field(default_factory=dict)
+    retrieval_diagnostics: Dict[str, Any] = Field(default_factory=dict)
 
 
 class ConversationPdfMessagePayload(BaseModel):
@@ -180,6 +183,7 @@ metrics = {
     "tempo_medio": 0.0,
     "tempos_processamento": []
 }
+analytics_cache: Dict[str, Any] = {}
 
 
 def _get_firestore_client():
@@ -297,6 +301,97 @@ async def _firestore_get_messages(uid: str, conversation_id: str) -> List[Dict[s
             status_code=500,
             detail="Erro ao consultar mensagens da conversa no Firestore do backend",
         ) from exc
+
+
+def _ensure_analytics_access(user: Dict[str, Any]) -> None:
+    allowed_emails_env = os.getenv("ANALYTICS_ALLOWED_EMAILS", "").strip()
+    if not allowed_emails_env:
+        return
+
+    allowed_emails = {
+        email.strip().lower()
+        for email in allowed_emails_env.split(",")
+        if email.strip()
+    }
+    user_email = (user.get("email") or "").strip().lower()
+
+    if user_email not in allowed_emails:
+        raise HTTPException(status_code=403, detail="Usuario sem permissao para acessar o analytics.")
+
+
+async def _firestore_get_analytics_records() -> Dict[str, List[Dict[str, Any]]]:
+    client = _get_firestore_client()
+
+    def _request() -> Dict[str, List[Dict[str, Any]]]:
+        users: List[Dict[str, Any]] = []
+        conversations: List[Dict[str, Any]] = []
+        messages: List[Dict[str, Any]] = []
+
+        for user_snapshot in client.collection("users").stream():
+            user_data = user_snapshot.to_dict() or {}
+            uid = user_data.get("uid") or user_snapshot.id
+            users.append({**user_data, "id": user_snapshot.id, "uid": uid})
+
+            for conversation_snapshot in user_snapshot.reference.collection("conversations").stream():
+                conversation_data = conversation_snapshot.to_dict() or {}
+                conversation_record = {
+                    **conversation_data,
+                    "id": conversation_snapshot.id,
+                    "uid": uid,
+                }
+                conversations.append(conversation_record)
+
+                if (
+                    conversation_record.get("assistant_slug") != ASSISTANT_SLUG
+                    or conversation_record.get("knowledge_namespace") != EXPECTED_KNOWLEDGE_NAMESPACE
+                ):
+                    continue
+
+                for message_snapshot in conversation_snapshot.reference.collection("messages").stream():
+                    message_data = message_snapshot.to_dict() or {}
+                    messages.append(
+                        {
+                            **message_data,
+                            "id": message_snapshot.id,
+                            "uid": uid,
+                            "conversation_id": conversation_snapshot.id,
+                        }
+                    )
+
+        return {
+            "users": users,
+            "conversations": conversations,
+            "messages": messages,
+        }
+
+    try:
+        return await asyncio.to_thread(_request)
+    except Exception as exc:
+        logger.error("❌ Falha ao consultar Firestore para analytics: %s", exc)
+        raise HTTPException(
+            status_code=500,
+            detail="Erro ao consultar dados de analytics no Firestore do backend",
+        ) from exc
+
+
+def _get_cached_analytics(cache_key: str) -> Optional[Dict[str, Any]]:
+    cached = analytics_cache.get(cache_key)
+    if not cached:
+        return None
+
+    if cached.get("expires_at", 0) <= time.time():
+        analytics_cache.pop(cache_key, None)
+        return None
+
+    return cached.get("payload")
+
+
+def _set_cached_analytics(cache_key: str, payload: Dict[str, Any]) -> None:
+    ttl_seconds = max(0, int(os.getenv("ANALYTICS_CACHE_TTL_SECONDS", "60") or 60))
+    analytics_cache[cache_key] = {
+        "expires_at": time.time() + ttl_seconds,
+        "payload": payload,
+    }
 
 
 async def _resolve_memory_session_id(
@@ -1213,7 +1308,9 @@ async def processar_consulta(
             workflow_id=workflow_id,
             duracao=duracao,
             timestamp=datetime.now().isoformat(),
-            status=result.get("status", "error") if isinstance(result, dict) else "error"
+            status=result.get("status", "error") if isinstance(result, dict) else "error",
+            analytics=result.get("analytics", {}) if isinstance(result, dict) else {},
+            retrieval_diagnostics=result.get("retrieval_diagnostics", {}) if isinstance(result, dict) else {},
         )
 
     except HTTPException:
@@ -1233,8 +1330,35 @@ async def processar_consulta(
             workflow_id=workflow_id,
             duracao=time.time() - start_time,
             timestamp=datetime.now().isoformat(),
-            status="error"
+            status="error",
+            analytics={},
+            retrieval_diagnostics={},
         )
+
+
+@app.get("/api/analytics")
+async def get_cora_analytics(
+    period_days: int = Query(14, ge=1, le=90),
+    timezone_name: str = Query("America/Sao_Paulo", min_length=1, max_length=64),
+    user: dict = Depends(verify_token),
+):
+    """Retorna analytics global do CORA a partir do Firestore."""
+    _ensure_analytics_access(user)
+    cache_key = f"{period_days}:{timezone_name}"
+    cached_payload = _get_cached_analytics(cache_key)
+    if cached_payload:
+        return cached_payload
+
+    records = await _firestore_get_analytics_records()
+    payload = compute_cora_analytics(
+        records["users"],
+        records["conversations"],
+        records["messages"],
+        period_days=period_days,
+        timezone_name=timezone_name,
+    )
+    _set_cached_analytics(cache_key, payload)
+    return payload
 
 @app.post("/api/conversations/pdf")
 async def export_conversation_pdf_from_payload(

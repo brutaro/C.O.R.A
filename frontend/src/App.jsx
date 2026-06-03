@@ -16,6 +16,7 @@ import {
 import { fetchWithAuth, getApiErrorMessage } from './lib/api';
 import AuthComponent from './components/Auth';
 import Sidebar from './components/Sidebar';
+import AnalyticsDashboard from './components/AnalyticsDashboard';
 import Chat from './components/Chat';
 import InputBox from './components/InputBox';
 import './App.css';
@@ -29,6 +30,7 @@ function App() {
   const [authError, setAuthError] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(() => window.innerWidth > 768);
   const [currentConversationId, setCurrentConversationId] = useState(null);
+  const [activeView, setActiveView] = useState('chat');
 
   useEffect(() => {
     let unsubscribe = () => {};
@@ -145,6 +147,7 @@ function App() {
       const loadedMessages = await loadConversationMessages(user.uid, conversationId);
       setMessages(loadedMessages);
       setCurrentConversationId(conversationId);
+      setActiveView('chat');
       if (window.innerWidth <= 768) {
         setSidebarOpen(false);
       }
@@ -252,6 +255,8 @@ function App() {
             fontes: result.fontes || 0,
             workflow_id: result.workflow_id || null,
             duracao: result.duracao || null,
+            analytics: result.analytics || {},
+            retrieval_diagnostics: result.retrieval_diagnostics || {},
           },
           status: assistantMessage.isError ? 'error' : 'saved',
         });
@@ -278,6 +283,7 @@ function App() {
   const clearChat = () => {
     setMessages([]);
     setCurrentConversationId(null);
+    setActiveView('chat');
   };
 
   const toggleSidebar = () => {
@@ -288,7 +294,15 @@ function App() {
     await signOut(auth);
     setMessages([]);
     setCurrentConversationId(null);
+    setActiveView('chat');
     setUser(null);
+  };
+
+  const handleAnalyticsToggle = () => {
+    setActiveView((previous) => (previous === 'analytics' ? 'chat' : 'analytics'));
+    if (window.innerWidth <= 768) {
+      setSidebarOpen(false);
+    }
   };
 
   if (loading) {
@@ -321,20 +335,28 @@ function App() {
         currentConversationId={currentConversationId}
         onConversationSelect={handleConversationSelect}
         onConversationDeleted={clearChat}
+        onAnalyticsToggle={handleAnalyticsToggle}
+        isAnalyticsActive={activeView === 'analytics'}
       />
 
-      <div className={`main-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}>
-        <div className="chat-container">
-          <Chat
-            messages={messages}
-            isLoading={isLoading}
-          />
-        </div>
+      <div className={`main-content ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'} ${activeView === 'analytics' ? 'analytics-active' : ''}`}>
+        {activeView === 'analytics' ? (
+          <AnalyticsDashboard user={user} />
+        ) : (
+          <>
+            <div className="chat-container">
+              <Chat
+                messages={messages}
+                isLoading={isLoading}
+              />
+            </div>
 
-        <InputBox
-          onSendMessage={handleSendMessage}
-          isLoading={isLoading}
-        />
+            <InputBox
+              onSendMessage={handleSendMessage}
+              isLoading={isLoading}
+            />
+          </>
+        )}
       </div>
     </div>
   );
